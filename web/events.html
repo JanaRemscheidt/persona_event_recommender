@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Events nach Persona | Remscheid-Live</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="bg-glow"></div>
+
+    <header>
+        <h1>Veranstaltungsfinder</h1>
+        <p class="subtitle">Nutze die Filter, um die Empfehlungen weiter einzugrenzen.</p>
+
+        <div class="controls controls-with-back">
+            <a href="index.html" class="btn btn-outline">
+                <i data-lucide="arrow-left"></i> Persona wechseln
+            </a>
+            <button class="btn" onclick="loadEventsFromDatabase()">
+                <i data-lucide="database"></i> Events aktualisieren
+            </button>
+            <a href="https://www.remscheid-live.de" target="_blank" rel="noopener noreferrer" class="btn btn-outline">
+                <i data-lucide="external-link"></i> Remscheid-Live
+            </a>
+        </div>
+
+        <div class="selected-persona-banner" id="selectedPersonaBanner"></div>
+
+        <div class="filters-container" id="filtersSection">
+            <div class="filter-group">
+                <label class="filter-label">Ortsfilter</label>
+                <div class="city-filter-control" id="cityFilterControl">
+                    <button type="button" class="city-filter-toggle" id="cityFilterToggle" aria-expanded="false"
+                        aria-controls="cityFilterPanel">
+                        <span class="city-filter-toggle__value" id="cityFilterSummary">Alle Orte</span>
+                        <i data-lucide="chevron-down" size="18"></i>
+                    </button>
+                    <div class="city-filter-panel is-hidden" id="cityFilterPanel">
+                        <div class="city-filter-list" id="cityFilterList"></div>
+                        <button type="button" class="city-filter-done-btn" id="cityFilterDoneBtn">Fertig</button>
+                    </div>
+                </div>
+            </div>
+            <div class="filter-group">
+                <label class="filter-label">Zeitfilter</label>
+                <div class="time-mode-group" id="timeModeGroup">
+                    <label class="time-mode-option">
+                        <input type="radio" name="timeMode" id="timeModeDate" value="date" checked>
+                        Konkretes Datum
+                    </label>
+                    <label class="time-mode-option">
+                        <input type="radio" name="timeMode" id="timeModeWeekday" value="weekday">
+                        Wochentage
+                    </label>
+                </div>
+                <div id="dateFilterWrap">
+                    <input type="date" class="filter-select filter-date" id="dateFilter" aria-label="Datum filtern"
+                        title="Datum filtern">
+                </div>
+                <div id="weekdayFilterWrap" class="is-hidden">
+                    <div class="weekday-filter-list" id="weekdayFilterList">
+                        <label class="weekday-filter-item"><input type="checkbox" value="1"> Montag</label>
+                        <label class="weekday-filter-item"><input type="checkbox" value="2"> Dienstag</label>
+                        <label class="weekday-filter-item"><input type="checkbox" value="3"> Mittwoch</label>
+                        <label class="weekday-filter-item"><input type="checkbox" value="4"> Donnerstag</label>
+                        <label class="weekday-filter-item"><input type="checkbox" value="5"> Freitag</label>
+                        <label class="weekday-filter-item"><input type="checkbox" value="6"> Samstag</label>
+                        <label class="weekday-filter-item"><input type="checkbox" value="0"> Sonntag</label>
+                    </div>
+                </div>
+            </div>
+            <button class="btn persona-reset-btn" onclick="resetFilters()">
+                Filter zurücksetzen
+            </button>
+        </div>
+    </header>
+
+    <main>
+        <div id="emptyState">
+            <i data-lucide="calendar-days" size="64"></i>
+            <h3>Events werden geladen</h3>
+            <p>Bitte warten...</p>
+        </div>
+
+        <div class="event-grid is-hidden" id="eventGrid"></div>
+    </main>
+
+    <script>
+        lucide.createIcons();
+
+        const API_URL = 'http://localhost:5000/api';
+        const ALL_CITIES_VALUE = '__ALL__';
+
+        const queryParams = new URLSearchParams(window.location.search);
+        const selectedPersonaId = queryParams.get('persona_id') || '';
+
+        const emptyState = document.getElementById('emptyState');
+        const eventGrid = document.getElementById('eventGrid');
+        const filtersSection = document.getElementById('filtersSection');
+        const cityFilterControl = document.getElementById('cityFilterControl');
+        const cityFilterToggle = document.getElementById('cityFilterToggle');
+        const cityFilterPanel = document.getElementById('cityFilterPanel');
+        const cityFilterList = document.getElementById('cityFilterList');
+        const cityFilterDoneBtn = document.getElementById('cityFilterDoneBtn');
+        const cityFilterSummary = document.getElementById('cityFilterSummary');
+        const dateFilter = document.getElementById('dateFilter');
+        const timeModeDate = document.getElementById('timeModeDate');
+        const timeModeWeekday = document.getElementById('timeModeWeekday');
+        const dateFilterWrap = document.getElementById('dateFilterWrap');
+        const weekdayFilterWrap = document.getElementById('weekdayFilterWrap');
+        const weekdayFilterList = document.getElementById('weekdayFilterList');
+        const selectedPersonaBanner = document.getElementById('selectedPersonaBanner');
+
+        let baseEvents = [];
+        let allEvents = [];
+
+        document.addEventListener('DOMContentLoaded', function () {
+            if (!selectedPersonaId) {
+                showError('Keine Persona ausgewählt. Bitte zuerst eine Persona wählen.');
+                filtersSection.classList.add('is-hidden');
+                return;
+            }
+
+            loadPersonaBanner(selectedPersonaId);
+            loadEventsFromDatabase();
+        });
+
+        async function loadPersonaBanner(personaId) {
+            try {
+                const response = await fetch(`${API_URL}/personas`);
+                const data = await response.json();
+
+                if (!data.success || !Array.isArray(data.personas)) {
+                    selectedPersonaBanner.textContent = `Persona: ${personaId}`;
+                    return;
+                }
+
+                const persona = data.personas.find(item => item.id === personaId);
+                const personaName = persona && (persona.display && persona.display.name ? persona.display.name : persona.name);
+                selectedPersonaBanner.textContent = persona
+                    ? `Ausgewählte Persona: ${personaName || personaId}`
+                    : `Persona: ${personaId}`;
+            } catch (error) {
+                selectedPersonaBanner.textContent = `Persona: ${personaId}`;
+            }
+        }
+
+        async function loadEventsFromDatabase() {
+            try {
+                emptyState.innerHTML = '<i data-lucide="loader" size="64"></i><h3>Laedt Events...</h3><p>Bitte warten...</p>';
+                emptyState.style.display = 'block';
+                eventGrid.classList.add('is-hidden');
+                lucide.createIcons();
+
+                const response = await fetch(`${API_URL}/events`);
+                const data = await response.json();
+
+                if (!data.success || !Array.isArray(data.events)) {
+                    showError('Fehler beim Laden der Events');
+                    return;
+                }
+
+                baseEvents = data.events.slice();
+                allEvents = baseEvents.slice();
+
+                await loadRecommendedEvents(selectedPersonaId);
+
+                loadCities();
+                resetFilters();
+
+                emptyState.style.display = 'none';
+                eventGrid.classList.remove('is-hidden');
+            } catch (error) {
+                showError('Verbindungsfehler: ' + error.message);
+            }
+        }
+
+        async function loadRecommendedEvents(personaId) {
+            try {
+                const response = await fetch(`${API_URL}/recommendations?persona_id=${encodeURIComponent(personaId)}`);
+                const data = await response.json();
+
+                if (data.success && Array.isArray(data.events)) {
+                    allEvents = data.events.slice();
+                    return;
+                }
+            } catch (error) {
+                // Falls Empfehlung fehlschlaegt, bleiben alle Events sichtbar.
+            }
+
+            allEvents = baseEvents.slice();
+        }
+
+        function loadCities() {
+            const cities = [...new Set(allEvents.map(ev => ev.venue_city).filter(Boolean))].sort();
+            cityFilterList.innerHTML = '';
+
+            cityFilterList.insertAdjacentHTML('beforeend', `
+                <div class="city-filter-item">
+                    <input type="checkbox" id="city-all" value="${ALL_CITIES_VALUE}" checked>
+                    <label for="city-all">Alle Orte</label>
+                </div>
+            `);
+
+            cities.forEach((city, index) => {
+                const inputId = `city-${index}`;
+                cityFilterList.insertAdjacentHTML('beforeend', `
+                    <div class="city-filter-item">
+                        <input type="checkbox" id="${inputId}" value="${city}">
+                        <label for="${inputId}">${city}</label>
+                    </div>
+                `);
+            });
+
+            updateCityFilterSummary();
+        }
+
+        function getSelectedCities() {
+            return Array.from(cityFilterList.querySelectorAll('input[type="checkbox"]:checked'))
+                .map(option => option.value)
+                .filter(value => value && value !== ALL_CITIES_VALUE);
+        }
+
+        function updateCityFilterSummary() {
+            if (!cityFilterSummary) {
+                return;
+            }
+
+            const selectedCities = getSelectedCities();
+            cityFilterSummary.textContent = selectedCities.length > 0
+                ? selectedCities.join(', ')
+                : 'Alle Orte';
+        }
+
+        function syncCitySelectionState(changedElement) {
+            const allOption = cityFilterList.querySelector('input[value="__ALL__"]');
+            if (!allOption) {
+                return;
+            }
+
+            if (changedElement && changedElement.value === ALL_CITIES_VALUE && changedElement.checked) {
+                cityFilterList.querySelectorAll('input[type="checkbox"]').forEach(input => {
+                    if (input.value !== ALL_CITIES_VALUE) {
+                        input.checked = false;
+                    }
+                });
+                updateCityFilterSummary();
+                return;
+            }
+
+            const selectedCities = getSelectedCities();
+            allOption.checked = selectedCities.length === 0;
+            updateCityFilterSummary();
+        }
+
+        function openCityFilterPanel() {
+            cityFilterPanel.classList.remove('is-hidden');
+            cityFilterToggle.setAttribute('aria-expanded', 'true');
+            cityFilterControl.classList.add('is-open');
+        }
+
+        function closeCityFilterPanel() {
+            cityFilterPanel.classList.add('is-hidden');
+            cityFilterToggle.setAttribute('aria-expanded', 'false');
+            cityFilterControl.classList.remove('is-open');
+        }
+
+        function toggleCityFilterPanel() {
+            if (cityFilterPanel.classList.contains('is-hidden')) {
+                openCityFilterPanel();
+            } else {
+                closeCityFilterPanel();
+            }
+        }
+
+        function toDateKey(dateObj) {
+            const year = dateObj.getFullYear();
+            const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const day = String(dateObj.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function extractEventDateKey(rawDate) {
+            if (!rawDate || typeof rawDate !== 'string') {
+                return null;
+            }
+
+            const isoMatch = rawDate.match(/^(\d{4}-\d{2}-\d{2})/);
+            if (isoMatch) {
+                return isoMatch[1];
+            }
+
+            const parsed = new Date(rawDate);
+            if (!isNaN(parsed)) {
+                return toDateKey(parsed);
+            }
+
+            return null;
+        }
+
+        function getMonthFromDateKey(dateKey) {
+            if (!dateKey) {
+                return null;
+            }
+            const parts = dateKey.split('-');
+            if (parts.length !== 3) {
+                return null;
+            }
+            const month = Number(parts[1]);
+            return Number.isInteger(month) ? month : null;
+        }
+
+        function normalizeDescriptionText(value) {
+            if (!value) {
+                return '';
+            }
+
+            return String(value)
+                .toLowerCase()
+                .replace(/ä/g, 'ae')
+                .replace(/ö/g, 'oe')
+                .replace(/ü/g, 'ue')
+                .replace(/ß/g, 'ss');
+        }
+
+        function weekdayIndexFromDateKey(dateKey) {
+            const weekday = getWeekdayFromDateKey(dateKey);
+            if (weekday === null) {
+                return null;
+            }
+            return weekday;
+        }
+
+        function dayTokenToWeekdayIndex(token) {
+            const normalized = String(token || '').toLowerCase();
+            const map = {
+                mo: 1,
+                montag: 1,
+                di: 2,
+                dienstag: 2,
+                mi: 3,
+                mittwoch: 3,
+                do: 4,
+                donnerstag: 4,
+                fr: 5,
+                freitag: 5,
+                sa: 6,
+                samstag: 6,
+                so: 0,
+                sonntag: 0,
+            };
+            return Object.prototype.hasOwnProperty.call(map, normalized) ? map[normalized] : null;
+        }
+
+        function weekdayInRange(weekday, startWeekday, endWeekday) {
+            if (startWeekday <= endWeekday) {
+                return weekday >= startWeekday && weekday <= endWeekday;
+            }
+
+            return weekday >= startWeekday || weekday <= endWeekday;
+        }
+
+        function openingHoursSuggestsOpenOnWeekday(openingHoursValue, weekday) {
+            if (!openingHoursValue) {
+                return false;
+            }
+
+            const text = normalizeDescriptionText(openingHoursValue);
+            if (!text) {
+                return false;
+            }
+
+            if (text.includes('immer geoeffnet')) {
+                return true;
+            }
+
+            const hasOpeningHint = ['oeffnungszeiten', 'offnungszeiten', 'oeffnungszeit', 'oeffnungs']
+                .some(hint => text.includes(hint));
+            const hasRecurringHint = text.includes('jeden ');
+            if (!hasOpeningHint && !hasRecurringHint) {
+                return false;
+            }
+
+            const dayPattern = '(?:mo(?:ntag)?|di(?:enstag)?|mi(?:ttwoch)?|do(?:nnerstag)?|fr(?:eitag)?|sa(?:mstag)?|so(?:nntag)?)';
+
+            const singleDayRegex = new RegExp(`\\bjeden\\s+(${dayPattern})\\b`, 'g');
+            for (const match of text.matchAll(singleDayRegex)) {
+                if (dayTokenToWeekdayIndex(match[1]) === weekday) {
+                    return true;
+                }
+            }
+
+            const rangeRegex = new RegExp(`\\b(${dayPattern})\\s*[-–/]\\s*(${dayPattern})\\b`, 'g');
+            for (const match of text.matchAll(rangeRegex)) {
+                const startWeekday = dayTokenToWeekdayIndex(match[1]);
+                const endWeekday = dayTokenToWeekdayIndex(match[2]);
+                if (startWeekday === null || endWeekday === null) {
+                    continue;
+                }
+                if (weekdayInRange(weekday, startWeekday, endWeekday)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        function weekdayToSyntheticDateKey(weekday) {
+            const map = {
+                0: '2026-01-04',
+                1: '2026-01-05',
+                2: '2026-01-06',
+                3: '2026-01-07',
+                4: '2026-01-08',
+                5: '2026-01-09',
+                6: '2026-01-10',
+            };
+            return Object.prototype.hasOwnProperty.call(map, weekday) ? map[weekday] : null;
+        }
+
+        function dateRangeContainsWeekday(startDateKey, endDateKey, weekday) {
+            if (!startDateKey || !endDateKey) {
+                return false;
+            }
+
+            const startParts = startDateKey.split('-').map(Number);
+            const endParts = endDateKey.split('-').map(Number);
+            if (startParts.length !== 3 || endParts.length !== 3) {
+                return false;
+            }
+
+            const current = new Date(startParts[0], startParts[1] - 1, startParts[2]);
+            const end = new Date(endParts[0], endParts[1] - 1, endParts[2]);
+            if (isNaN(current) || isNaN(end) || current > end) {
+                return false;
+            }
+
+            while (current <= end) {
+                if (current.getDay() === weekday) {
+                    return true;
+                }
+                current.setDate(current.getDate() + 1);
+            }
+
+            return false;
+        }
+
+        function eventTimingMatchesWeekday(ev, weekday) {
+            const eventDateKey = extractEventDateKey(ev.date);
+            const eventEndDateKey = extractEventDateKey(ev.end_date);
+
+            if (eventDateKey && getWeekdayFromDateKey(eventDateKey) === weekday) {
+                return true;
+            }
+
+            if (eventDateKey && eventEndDateKey && dateRangeContainsWeekday(eventDateKey, eventEndDateKey, weekday)) {
+                return true;
+            }
+
+            const occurrences = Array.isArray(ev.occurrences) ? ev.occurrences : [];
+            for (const occurrence of occurrences) {
+                if (!occurrence || typeof occurrence !== 'object') {
+                    continue;
+                }
+
+                const occurrenceStartKey = extractEventDateKey(
+                    occurrence.startDate || occurrence.date_start || occurrence.date
+                );
+                const occurrenceEndKey = extractEventDateKey(
+                    occurrence.endDate || occurrence.date_end
+                );
+
+                if (occurrenceStartKey && occurrenceEndKey) {
+                    if (dateRangeContainsWeekday(occurrenceStartKey, occurrenceEndKey, weekday)) {
+                        return true;
+                    }
+                    continue;
+                }
+
+                if (occurrenceStartKey && getWeekdayFromDateKey(occurrenceStartKey) === weekday) {
+                    return true;
+                }
+            }
+
+            const syntheticDateKey = weekdayToSyntheticDateKey(weekday);
+            if (syntheticDateKey && descriptionSuggestsOpenOnDate(ev.description, syntheticDateKey)) {
+                return true;
+            }
+
+            return false;
+        }
+
+        function eventMatchesSelectedWeekday(ev, weekday) {
+            if (weekday === null || weekday === undefined) {
+                return false;
+            }
+
+            const openingHoursValue = ev.opening_hours
+                || ev.openingHours
+                || ev.opening_hours_specification
+                || ev.openingHoursSpecification;
+
+            if (openingHoursSuggestsOpenOnWeekday(openingHoursValue, weekday)) {
+                return true;
+            }
+
+            return eventTimingMatchesWeekday(ev, weekday);
+        }
+
+        function descriptionSuggestsOpenOnDate(description, selectedDate) {
+            const weekday = weekdayIndexFromDateKey(selectedDate);
+            if (weekday === null) {
+                return false;
+            }
+
+            const text = normalizeDescriptionText(description);
+            if (!text) {
+                return false;
+            }
+
+            const hasOpeningHint = ['oeffnungszeiten', 'offnungszeiten', 'oeffnungszeit', 'oeffnungs']
+                .some(hint => text.includes(hint));
+            const hasRecurringHint = text.includes('jeden ');
+            if (!hasOpeningHint && !hasRecurringHint) {
+                return false;
+            }
+
+            const dayPattern = '(?:mo(?:ntag)?|di(?:enstag)?|mi(?:ttwoch)?|do(?:nnerstag)?|fr(?:eitag)?|sa(?:mstag)?|so(?:nntag)?)';
+
+            const singleDayRegex = new RegExp(`\\bjeden\\s+(${dayPattern})\\b`, 'g');
+            for (const match of text.matchAll(singleDayRegex)) {
+                if (dayTokenToWeekdayIndex(match[1]) === weekday) {
+                    return true;
+                }
+            }
+
+            const rangeRegex = new RegExp(`\\b(${dayPattern})\\s*[-–/]\\s*(${dayPattern})\\b`, 'g');
+            for (const match of text.matchAll(rangeRegex)) {
+                const startWeekday = dayTokenToWeekdayIndex(match[1]);
+                const endWeekday = dayTokenToWeekdayIndex(match[2]);
+                if (startWeekday === null || endWeekday === null) {
+                    continue;
+                }
+                if (weekdayInRange(weekday, startWeekday, endWeekday)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        function matchesDateRange(selectedDate, startDateKey, endDateKey) {
+            if (!selectedDate || !startDateKey || !endDateKey) {
+                return false;
+            }
+            return selectedDate >= startDateKey && selectedDate <= endDateKey;
+        }
+
+        function eventMatchesSelectedDate(ev, selectedDate) {
+            if (!selectedDate) {
+                return true;
+            }
+
+            const occurrences = Array.isArray(ev.occurrences) ? ev.occurrences : [];
+            const occurrenceMatch = occurrences.some(occurrence => {
+                if (!occurrence || typeof occurrence !== 'object') {
+                    return false;
+                }
+
+                const occurrenceStartKey = extractEventDateKey(
+                    occurrence.startDate || occurrence.date_start || occurrence.date
+                );
+                const occurrenceEndKey = extractEventDateKey(
+                    occurrence.endDate || occurrence.date_end
+                );
+
+                if (occurrenceStartKey && occurrenceEndKey) {
+                    return matchesDateRange(selectedDate, occurrenceStartKey, occurrenceEndKey);
+                }
+
+                return occurrenceStartKey === selectedDate;
+            });
+
+            if (occurrenceMatch) {
+                return true;
+            }
+
+            const eventDateKey = extractEventDateKey(ev.date);
+            const eventEndDateKey = extractEventDateKey(ev.end_date);
+            if (eventDateKey && eventEndDateKey) {
+                return matchesDateRange(selectedDate, eventDateKey, eventEndDateKey);
+            }
+
+            return (
+                eventDateKey === selectedDate ||
+                isProbablyOpenFromDescription(ev.description, selectedDate)
+            );
+        }
+
+        function getMatchedOccurrenceDateKey(ev, selectedDate) {
+            const occurrences = Array.isArray(ev.occurrences) ? ev.occurrences : [];
+
+            for (const occurrence of occurrences) {
+                if (!occurrence || typeof occurrence !== 'object') {
+                    continue;
+                }
+
+                const occurrenceStartKey = extractEventDateKey(
+                    occurrence.startDate || occurrence.date_start || occurrence.date
+                );
+                const occurrenceEndKey = extractEventDateKey(
+                    occurrence.endDate || occurrence.date_end
+                );
+
+                if (occurrenceStartKey && occurrenceEndKey) {
+                    if (matchesDateRange(selectedDate, occurrenceStartKey, occurrenceEndKey)) {
+                        return occurrenceStartKey;
+                    }
+                    continue;
+                }
+
+                if (occurrenceStartKey === selectedDate) {
+                    return occurrenceStartKey;
+                }
+            }
+
+            return null;
+        }
+
+        function getSelectedWeekdays() {
+            return Array.from(weekdayFilterList.querySelectorAll('input[type="checkbox"]:checked'))
+                .map(input => Number(input.value));
+        }
+
+        function getWeekdayFromDateKey(dateKey) {
+            if (!dateKey) {
+                return null;
+            }
+            const parts = dateKey.split('-');
+            if (parts.length !== 3) {
+                return null;
+            }
+            const year = Number(parts[0]);
+            const month = Number(parts[1]);
+            const day = Number(parts[2]);
+            const date = new Date(year, month - 1, day);
+            if (isNaN(date)) {
+                return null;
+            }
+            return date.getDay();
+        }
+
+        function normalizeUrl(u) {
+            if (!u) return '';
+            try {
+                // ensure string and remove trailing slash
+                let s = String(u).trim();
+                s = s.replace(/\/$/, '');
+                return s.toLowerCase();
+            } catch (e) {
+                return String(u);
+            }
+        }
+
+        function dedupeEvents(events) {
+            const seen = new Set();
+            const out = [];
+            events.forEach(ev => {
+                // If this looks like an exhibition, group by title+venue to avoid day-by-day duplicates
+                const isExhibition = (ev.category && String(ev.category).toUpperCase().includes('EXHIBIT'))
+                    || (ev.genre && String(ev.genre).toLowerCase().includes('ausstell'));
+                if (isExhibition) {
+                    const groupKey = `group:${(ev.title || '').trim().toLowerCase()}|${(ev.venue_name || '').trim().toLowerCase()}|${(ev.venue_city || '').trim().toLowerCase()}`;
+                    if (!seen.has(groupKey)) {
+                        seen.add(groupKey);
+                        out.push(ev);
+                    }
+                    return;
+                }
+                let idPart = '';
+                if (ev.id) {
+                    // normalize numeric ids vs urls
+                    const asStr = String(ev.id).trim();
+                    if (/^\d+$/.test(asStr) && ev.url) {
+                        idPart = `url:${normalizeUrl(ev.url)}`;
+                    } else if (asStr.startsWith('http')) {
+                        idPart = `url:${normalizeUrl(asStr)}`;
+                    } else {
+                        idPart = `id:${asStr.toLowerCase()}`;
+                    }
+                } else if (ev.url) {
+                    idPart = `url:${normalizeUrl(ev.url)}`;
+                } else {
+                    idPart = `key:${(ev.title || '').trim().toLowerCase()}|${(ev.venue_name || '').trim().toLowerCase()}|${(ev.date || '').trim()}|${(ev.end_date || '').trim()}`;
+                }
+
+                if (!seen.has(idPart)) {
+                    seen.add(idPart);
+                    out.push(ev);
+                }
+            });
+            return out;
+        }
+        function isProbablyOpenFromDescription(description, selectedDate) {
+            if (!description || !selectedDate) {
+                return false;
+            }
+
+            if (descriptionSuggestsOpenOnDate(description, selectedDate)) {
+                return true;
+            }
+
+            const text = String(description).toLowerCase();
+            const hasOpeningHint = text.includes('offnungszeiten') || text.includes('oeffnungszeiten') || text.includes('öffnungszeiten');
+            if (!hasOpeningHint) {
+                return false;
+            }
+
+            const weekday = getWeekdayFromDateKey(selectedDate);
+            const month = getMonthFromDateKey(selectedDate);
+            if (weekday === null || month === null) {
+                return false;
+            }
+
+            if (/montags?\s+geschlossen/.test(text) && weekday === 1) {
+                return false;
+            }
+
+            const tueToSun = /(di|dienstag)\.?\s*[\-–]\s*(so|sonntag)\.?/.test(text);
+            if (!tueToSun) {
+                return false;
+            }
+
+            const inSpringToAutumn = month >= 3 && month <= 10;
+            const inWinter = month === 11 || month === 12 || month === 1 || month === 2;
+            const hasSpringToAutumnRule = /(märz|maerz)\s*[\-–]\s*(okt|oktober)/.test(text);
+            const hasWinterRule = /nov\s*[\-–]\s*feb/.test(text);
+            const isTueToSunDay = weekday === 0 || (weekday >= 2 && weekday <= 6);
+
+            if (inSpringToAutumn && hasSpringToAutumnRule) {
+                return isTueToSunDay;
+            }
+
+            if (inWinter && hasWinterRule) {
+                return isTueToSunDay;
+            }
+
+            return isTueToSunDay;
+        }
+
+        function updateTimeModeUI() {
+            const isWeekdayMode = timeModeWeekday.checked;
+            dateFilterWrap.classList.toggle('is-hidden', isWeekdayMode);
+            weekdayFilterWrap.classList.toggle('is-hidden', !isWeekdayMode);
+        }
+
+        function applyFilters() {
+            const selectedCities = getSelectedCities();
+            const selectedDate = dateFilter.value;
+            const isWeekdayMode = timeModeWeekday.checked;
+            const selectedWeekdays = getSelectedWeekdays();
+
+            const filtered = allEvents.filter(ev => {
+                const matchesCity = selectedCities.length === 0 || selectedCities.includes(ev.venue_city);
+
+                let matchesDate = true;
+                if (isWeekdayMode) {
+                    if (selectedWeekdays.length > 0) {
+                        matchesDate = selectedWeekdays.some(weekday => eventMatchesSelectedWeekday(ev, weekday));
+                    }
+                } else if (selectedDate) {
+                    matchesDate = eventMatchesSelectedDate(ev, selectedDate);
+                }
+
+                return matchesCity && matchesDate;
+            }).map(ev => {
+                if (!selectedDate) {
+                    return ev;
+                }
+
+                const matchedOccurrenceDate = getMatchedOccurrenceDateKey(ev, selectedDate);
+                if (!matchedOccurrenceDate) {
+                    return ev;
+                }
+
+                return { ...ev, display_date: matchedOccurrenceDate };
+            });
+
+            const deduped = dedupeEvents(filtered);
+            console.debug('applyFilters: filtered count=', filtered.length, 'deduped count=', deduped.length);
+            renderEvents(deduped);
+        }
+
+        function resetFilters() {
+            Array.from(cityFilterList.querySelectorAll('input[type="checkbox"]')).forEach(option => {
+                option.checked = false;
+            });
+            const allOption = cityFilterList.querySelector('input[value="__ALL__"]');
+            if (allOption) {
+                allOption.checked = true;
+            }
+            timeModeDate.checked = true;
+            updateTimeModeUI();
+            dateFilter.value = '';
+            Array.from(weekdayFilterList.querySelectorAll('input[type="checkbox"]')).forEach(option => {
+                option.checked = false;
+            });
+            updateCityFilterSummary();
+            closeCityFilterPanel();
+            applyFilters();
+        }
+
+        cityFilterToggle.addEventListener('click', toggleCityFilterPanel);
+        document.addEventListener('click', function (e) {
+            if (!cityFilterControl.contains(e.target)) {
+                closeCityFilterPanel();
+            }
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+                closeCityFilterPanel();
+            }
+        });
+
+        cityFilterList.addEventListener('change', function (e) {
+            if (e.target && e.target.matches('input[type="checkbox"]')) {
+                syncCitySelectionState(e.target);
+                applyFilters();
+            }
+        });
+        cityFilterDoneBtn.addEventListener('click', function () {
+            closeCityFilterPanel();
+            cityFilterToggle.focus();
+        });
+        dateFilter.addEventListener('change', applyFilters);
+        weekdayFilterList.addEventListener('change', applyFilters);
+        timeModeDate.addEventListener('change', function () {
+            updateTimeModeUI();
+            applyFilters();
+        });
+        timeModeWeekday.addEventListener('change', function () {
+            updateTimeModeUI();
+            applyFilters();
+        });
+
+        function showError(message) {
+            emptyState.innerHTML = `<i data-lucide="alert-circle" size="64"></i><h3>Fehler</h3><p>${message}</p>`;
+            emptyState.style.display = 'block';
+            eventGrid.classList.add('is-hidden');
+            lucide.createIcons();
+        }
+
+        function toggleDescription(element) {
+            const descBox = element.nextElementSibling;
+            const isExpanded = descBox.classList.contains('expanded');
+
+            if (isExpanded) {
+                descBox.classList.remove('expanded');
+                element.innerHTML = '<span>► Beschreibung anzeigen</span>';
+            } else {
+                descBox.classList.add('expanded');
+                element.innerHTML = '<span>▼ Beschreibung ausblenden</span>';
+            }
+        }
+
+        function renderStarRating(similarityScore) {
+            const clampedScore = Math.max(0, Math.min(10, Number(similarityScore) || 0));
+            const stars = clampedScore / 2;
+            const fullStars = Math.floor(stars);
+            const hasHalfStar = stars - fullStars >= 0.5;
+            let output = '★'.repeat(fullStars);
+
+            if (hasHalfStar) {
+                output += '⯪';
+            }
+
+            output += '☆'.repeat(5 - fullStars - (hasHalfStar ? 1 : 0));
+            return output;
+        }
+
+        const FEATURE_LABELS = {
+            // audience
+            families: 'Familienfreundlich',
+            teenagers: 'Ideal für Teenager',
+            young_adults: 'Für junge Erwachsene',
+            seniors: 'Für ältere Besucher',
+            students: 'Für Schüler und Studenten',
+            tourists: 'Tourismus-Highlight',
+            couples: 'Ideal für Paare',
+            singles: 'Ideal für Singles',
+            friends: 'Ideal für Freundesgruppen',
+            locals: 'Ideal für Einheimische',
+            adults: 'Nur für Erwachsene',
+
+            // style
+            classic: 'Klassisch & zeitlos',
+            contemporary: 'Zeitgenössisch & modern',
+            alternative: 'Alternativ & unkonventionell',
+            mainstream: 'Mainstream & populär',
+            minimalist: 'Minimalistisch',
+            luxurious: 'Luxuriös',
+
+            // emotion
+            joyful: 'Fröhlich',
+            humorous: 'Humorvoll',
+            romantic: 'Romantisch',
+            dramatic: 'Emotionsgeladen',
+            melancholic: 'Melancholisch',
+            exciting: 'Spannend & mitreißend',
+            relaxing: 'Entspannt',
+
+            // environment
+            urban: 'Urbanes Umfeld',
+            nature: 'In der Natur',
+            indoor: 'Indoor-Erlebnis',
+            outdoor: 'Open-Air',
+            historic: 'Historisches Ambiente',
+            industrial: 'Industrieller Charme',
+
+            // vibes
+            instagrammable: 'Instagram-tauglich',
+            spiritual: 'Spirituell angehaucht',
+            retro: 'Retro-Feeling',
+            futuristic: 'Futuristisch',
+            edgy: 'Edgy & kantig',
+            bohemian: 'Bohème & unkonventionell',
+            surreal: 'Surreales Erlebnis',
+            elegant: 'Stilvoll & elegant',
+            mystical: 'Mystische Atmosphäre',
+            playful: 'Spielerisch',
+            dark: 'Düstere Atmosphäre',
+            raw: 'Roh & ungefiltert',
+            cozy: 'Gemütliche Atmosphäre',
+        };
+
+        const FEATURE_ICONS = {
+            // audience
+            families: '👨‍👩‍👧',
+            teenagers: '👧',
+            young_adults: '👩‍🦰',
+            seniors: '👵',
+            students: '🎓',
+            tourists: '🧳',
+            couples: '💑',
+            singles: '🕺',
+            friends: '👯',
+            locals: '🏘️',
+            adults: '🧑‍💼',
+
+            // style
+            classic: '🎼',
+            contemporary: '🎭',
+            alternative: '🎸',
+            mainstream: '🎤',
+            minimalist: '◻️',
+            luxurious: '💎',
+
+            // emotion
+            joyful: '😊',
+            humorous: '😂',
+            romantic: '💘',
+            dramatic: '🎬',
+            melancholic: '🌧️',
+            exciting: '🔥',
+            relaxing: '😌',
+
+            // environment
+            urban: '🌆',
+            nature: '🌿',
+            indoor: '🏠',
+            outdoor: '🌤️',
+            historic: '🏛️',
+            industrial: '🚂',
+
+            // vibes
+            instagrammable: '📸',
+            spiritual: '🔮',
+            retro: '📼',
+            futuristic: '🚀',
+            edgy: '💥',
+            bohemian: '🌻',
+            surreal: '🌀',
+            elegant: '✨',
+            mystical: '🧚',
+            playful: '🎮',
+            dark: '🌑',
+            raw: '🌱',
+            cozy: '🛋️',
+        };
+
+        function formatFeatureIcon(featureKey) {
+            const normalized = String(featureKey || '').toLowerCase();
+            return FEATURE_ICONS[normalized] || '•';
+        }
+
+        function formatFeatureLabel(featureKey) {
+            const normalized = String(featureKey || '').toLowerCase();
+            if (FEATURE_LABELS.hasOwnProperty(normalized)) {
+                return FEATURE_LABELS[normalized];
+            }
+            // Fallback: capitalize first letter, replace underscores
+            const fallback = normalized.replace(/_/g, ' ');
+            return fallback.charAt(0).toUpperCase() + fallback.slice(1);
+        }
+
+        function renderTopFeatureExplanation(topSharedFeatures) {
+            if (!Array.isArray(topSharedFeatures) || topSharedFeatures.length === 0) {
+                return '';
+            }
+
+            const items = topSharedFeatures
+                .slice(0, 3)
+                .map(item => ({ feature: item && item.feature, label: formatFeatureLabel(item && item.feature) }))
+                .filter(it => it.label);
+
+            if (items.length === 0) return '';
+
+            const listItems = items.map(it => {
+                const icon = formatFeatureIcon(it.feature);
+                return `<li style="list-style:none; margin:0.15rem 0; display:flex; gap:0.5rem; align-items:center;"><span style="font-size:1.05rem; width:1.3rem; flex-shrink:0;">${icon}</span><span>${it.label}</span></li>`;
+            }).join('');
+
+            return `<div style="margin-top:0.25rem; color: var(--text-dim); font-size:0.92rem;"><div style="font-weight:600; margin-bottom:0.2rem; font-size:0.82rem; text-transform:uppercase; letter-spacing:0.04em; opacity:0.7;">Warum es passt</div><ul style="margin:0; padding:0;">${listItems}</ul></div>`;
+        }
+
+        function renderEvents(events) {
+            eventGrid.innerHTML = '';
+
+            if (events.length === 0) {
+                eventGrid.innerHTML = '<div style="grid-column: 1/-1; text-align:center; padding: 4rem; color: var(--text-dim);">Keine passenden Events gefunden.</div>';
+                lucide.createIcons();
+                return;
+            }
+
+            events.forEach((ev, index) => {
+                const coverImg = (ev.image_urls && ev.image_urls.length > 0) ? ev.image_urls[0] : '';
+
+                let dateStr = 'Kein Datum';
+                let timeStr = 'TBA';
+                const displayDate = ev.display_date || ev.date;
+                if (displayDate) {
+                    const eventDateKey = extractEventDateKey(displayDate);
+                    const dateObj = new Date(displayDate);
+
+                    if (eventDateKey) {
+                        const [year, month, day] = eventDateKey.split('-');
+                        const startFormatted = `${day}.${month}.${year}`;
+                        if (ev.end_date) {
+                            const endKey = extractEventDateKey(ev.end_date);
+                            if (endKey && endKey !== eventDateKey) {
+                                const [ey, em, ed] = endKey.split('-');
+                                dateStr = `${startFormatted} – ${ed}.${em}.${ey}`;
+                            } else {
+                                dateStr = startFormatted;
+                            }
+                        } else {
+                            dateStr = startFormatted;
+                        }
+                    }
+
+                    if (!isNaN(dateObj) && typeof displayDate === 'string' && displayDate.includes('T')) {
+                        timeStr = dateObj.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+                    }
+                }
+
+                const venueStr = [ev.venue_name, ev.venue_city].filter(Boolean).join(', ') || 'Online / Unbekannt';
+                const priceStr = ev.price_note || (ev.price_min ? `${ev.price_min.toFixed(2)} €` : (ev.price_type === 'FREE' ? 'Eintritt frei' : 'K.A.'));
+
+                const html = `
+                    <div class="card fade-in" style="animation-delay: ${index * 0.05}s">
+                        <div class="card-image" style="background-image: url('${coverImg}')">
+                            <span class="badge">${ev.category || 'Event'}</span>
+                            ${ev.is_soldout ? '<span class="badge soldout-badge">Ausverkauft</span>' : ''}
+                        </div>
+                        <div class="card-content">
+                            <div class="card-header">
+                                <h2 class="card-title">${ev.title || 'Ohne Titel'}</h2>
+                            </div>
+
+                            <div class="meta-row">
+                                <div class="meta-item">
+                                    <i data-lucide="calendar"></i>
+                                    <div>
+                                        <span class="meta-label">Datum</span>
+                                        ${dateStr}
+                                    </div>
+                                </div>
+                                <div class="meta-item">
+                                    <i data-lucide="clock"></i>
+                                    <div>
+                                        <span class="meta-label">Zeit</span>
+                                        ${timeStr}
+                                    </div>
+                                </div>
+                                <div class="meta-item" style="grid-column: 1/-1">
+                                    <i data-lucide="map-pin"></i>
+                                    <div>
+                                        <span class="meta-label">Ort</span>
+                                        ${venueStr}
+                                    </div>
+                                </div>
+                                ${typeof ev.similarity_score === 'number' ? `
+                                <div class="meta-item" style="grid-column: 1/-1">
+                                    <i data-lucide="sparkles"></i>
+                                    <div>
+                                        <span class="meta-label">Persona-Fit</span>
+                                        ${renderStarRating(ev.similarity_score)}
+                                        ${renderTopFeatureExplanation(ev.top_shared_features)}
+                                    </div>
+                                </div>
+                                ` : ''}
+                            </div>
+
+                            ${ev.description ? `
+                                <div class="description-toggle" onclick="toggleDescription(this)">
+                                    <span>► Beschreibung anzeigen</span>
+                                </div>
+                                <div class="description-box markdown-body">
+                                    ${marked.parse(ev.description)}
+                                </div>
+                            ` : ''}
+
+                            <div class="price-tag">
+                                <div class="price-value">${priceStr}</div>
+                                <a href="${ev.url}" target="_blank" class="buy-link">
+                                    Details <i data-lucide="chevron-right" size="16"></i>
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                eventGrid.insertAdjacentHTML('beforeend', html);
+            });
+
+            lucide.createIcons();
+        }
+    </script>
+</body>
+
+</html>

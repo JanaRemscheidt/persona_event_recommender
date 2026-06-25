@@ -1,0 +1,14 @@
+name: remscheid
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - flask>=2.3.0
+  - flask-cors>=4.0.0
+  - beautifulsoup4>=4.12.2
+  - markdownify>=0.14
+  - playwright>=1.40
+  - pytest>=8.0.0
+  - scikit-learn>=1.5.2
+  - numpy>=2.3.0
+  - pandas>=2.3.0

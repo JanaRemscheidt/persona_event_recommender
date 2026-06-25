@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="de">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Persona Auswahl | Event Explorer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;900&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="bg-glow"></div>
+
+    <header>
+        <h1>Veranstaltungsfinder</h1>
+        <p class="subtitle">Wähle eine Persona aus und erhalte passende Event-Empfehlungen.</p>
+
+        <div class="controls">
+            <button class="btn" onclick="loadPersonas()">
+                <i data-lucide="refresh-cw"></i> Personas neu laden
+            </button>
+            <a href="https://www.remscheid-live.de" target="_blank" rel="noopener noreferrer" class="btn btn-outline">
+                <i data-lucide="external-link"></i> Remscheid-Live
+            </a>
+        </div>
+
+        <div class="persona-section" id="personaSection">
+            <div class="persona-grid" id="personaGrid"></div>
+        </div>
+    </header>
+
+    <main>
+        <div id="emptyState" class="is-hidden"></div>
+    </main>
+
+    <script>
+        lucide.createIcons();
+
+        const personaGrid = document.getElementById('personaGrid');
+        const emptyState = document.getElementById('emptyState');
+
+        let personas = [];
+
+        document.addEventListener('DOMContentLoaded', function () {
+            loadPersonas();
+        });
+
+        async function loadPersonas() {
+            showLoading('Personas werden geladen...');
+            const candidates = [
+                '/api/personas',
+                '/personas.json',
+                '../personas.json',
+                'personas.json'
+            ];
+
+            let lastError = null;
+            for (const url of candidates) {
+                try {
+                    const res = await fetch(url);
+                    if (!res.ok) {
+                        const body = await res.text().catch(() => '');
+                        lastError = `HTTP ${res.status} ${res.statusText} from ${url} - ${body.slice(0,200)}`;
+                        continue;
+                    }
+
+                    const contentType = res.headers.get('content-type') || '';
+                    const textPreview = await res.clone().text().catch(() => '');
+
+                    if (contentType.includes('application/json')) {
+                        const json = await res.json();
+                        if (json && json.success === false) {
+                            lastError = json.error || `API error from ${url}`;
+                            continue;
+                        }
+                        if (Array.isArray(json)) {
+                            personas = json;
+                            renderPersonas();
+                            hideEmptyState();
+                            return;
+                        }
+                        if (json && Array.isArray(json.personas)) {
+                            personas = json.personas;
+                            renderPersonas();
+                            hideEmptyState();
+                            return;
+                        }
+                        lastError = `Unexpected JSON structure from ${url}`;
+                        continue;
+                    } else {
+                        lastError = `Non-JSON response from ${url}: ${textPreview.slice(0,200)}`;
+                        continue;
+                    }
+                } catch (err) {
+                    lastError = `${err.message} from ${url}`;
+                }
+            }
+
+            showError('Konnte Personas nicht laden. Letzter Fehler: ' + lastError + '. Versuchte URLs: ' + candidates.join(', '));
+        }
+
+        function showLoading(message) {
+            emptyState.innerHTML = `<i data-lucide="loader" size="64"></i><h3>${message}</h3>`;
+            emptyState.classList.remove('is-hidden');
+            lucide.createIcons();
+        }
+
+        function hideEmptyState() {
+            emptyState.classList.add('is-hidden');
+        }
+
+        function showError(message) {
+            emptyState.innerHTML = `<i data-lucide="alert-circle" size="64"></i><h3>Fehler</h3><p>${message}</p>`;
+            emptyState.classList.remove('is-hidden');
+            lucide.createIcons();
+        }
+
+        function goToEvents(personaId) {
+            window.location.href = `events.html?persona_id=${encodeURIComponent(personaId)}`;
+        }
+
+        function renderPersonaCard(persona) {
+            const name = persona.display && persona.display.name ? persona.display.name : 'Unbekannte Persona';
+            const initials = (name || '?')
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map(part => part[0])
+                .join('')
+                .toUpperCase();
+
+            const avatarStyle = (persona.display && persona.display.avatarStyle) || ['#8b5cf6', '#22d3ee'];
+            const [accent, accentSoft] = avatarStyle;
+            const quote = (persona.display && (persona.display.quote || persona.display.event_reflection)) || '';
+            const description = (persona.display && (persona.display.description || persona.display.summary)) || '';
+            const motivation = (persona.display && persona.display.motivation) || '';
+            const likes = persona.preferences && persona.preferences.liked_genres ? persona.preferences.liked_genres : [];
+            const avoid = persona.preferences && persona.preferences.disliked_genres ? persona.preferences.disliked_genres : [];
+            return `
+                <button class="persona-card" data-persona-id="${persona.id}" style="--persona-accent:${accent}; --persona-accent-soft:${accentSoft}; --persona-glow:${accent}20;" onclick="goToEvents('${persona.id}')">
+                    <div class="persona-top">
+                        <div class="persona-avatar">${initials}</div>
+                        <div class="persona-copy">
+                            <div class="persona-name">${name}</div>
+                        </div>
+                    </div>
+
+                    <blockquote class="persona-quote">"${quote}"</blockquote>
+                    <div class="persona-summary">${description}</div>
+                    <div class="persona-summary">${motivation}</div>
+                    <div class="persona-meta">
+                        <div class="persona-section-title">Das spricht mich an</div>
+                        <ul class="persona-section-list">${makeList(likes)}</ul>
+
+                        <div class="persona-section-title">Das vermeide ich eher</div>
+                        <ul class="persona-section-list persona-section-list--avoid">${makeList(avoid)}</ul>
+
+                        <div class="persona-section-title">Typischer Satz von mir</div>
+                        <div class="persona-summary">${persona.display && persona.display.event_reflection ? persona.display.event_reflection : ''}</div>
+                    </div>
+                </button>
+            `;
+        }
+
+        function makeList(items) {
+            return Array.isArray(items) ? items.map(item => `<li>${item}</li>`).join('') : '';
+        }
+
+        function renderPersonas() {
+            personaGrid.innerHTML = '';
+
+            const personaOrder = ['persona_01', 'persona_02', 'persona_03', 'persona_04', 'persona_05', 'persona_06'];
+            const systemPersonas = personaOrder
+                .map(id => personas.find(persona => persona.id === id))
+                .filter(Boolean);
+
+            const renderGroup = (items, emptyText) => `
+                <section class="persona-group">
+                    <div class="persona-grid persona-grid--nested">
+                        ${items.length > 0 ? items.map(renderPersonaCard).join('') : `<div class="persona-empty-personas">${emptyText}</div>`}
+                    </div>
+                </section>
+            `;
+
+            personaGrid.innerHTML = renderGroup(systemPersonas, 'Keine Personas gefunden.');
+
+            lucide.createIcons();
+        }
+    </script>
+</body>
+
+</html>
