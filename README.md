@@ -308,12 +308,21 @@ Frontend-Anzeige
 
 ### SQLite-Schema
 
-Haupttabelle: `events` mit Spalten wie:
-- `id`, `title`, `description`, `date_start`, `date_end`
-- `time_start`, `time_end`, `venue_name`, `venue_city`, `venue_address`
-- `price_type`, `price_min`, `price_max`, `url`, `image_url`
-- `features_json` (für LLM-Anreicherung)
-- `source_metadata` (Scrape-Datum, Parser-Version)
+Haupttabelle: `events` (SQLite)
+
+Wichtige Spalten:
+
+- `id` (TEXT PRIMARY KEY) — eindeutiger Event-Identifier (häufig `schema:<@id|url>`)
+- `title`, `start_date`, `end_date` (TEXT)
+- `city`, `venue`, `category`, `schema_type`, `url` (TEXT)
+- `opening_hours` (TEXT), `opening_hours_spec` (TEXT)
+- `data` (TEXT) — komplettes Schema.org‑JSON für das Event; LLM‑Anreicherungen wie `ai_features` werden innerhalb dieses JSON gespeichert
+- `source_metadata` (TEXT) — z. B. Scrape‑Datum, Parser‑Version
+
+Indizes:
+
+- `idx_start_date` auf `start_date`
+- `idx_city` auf `city`
 
 ## Technologie-Stack
 
